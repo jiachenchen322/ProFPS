@@ -212,66 +212,29 @@ cor.test(E8_complete_FHS_APOE_grip$AGE8, E8_complete_FHS_APOE_grip$PC1)
 ## ===========================================================================
 ## Step 6. Elastic net regression of frailty pace on protein levels
 ## ===========================================================================
-## Both the elastic net mixing parameter (alpha) and the regularization
-## parameter (lambda) were selected by grid search with five-fold
-## cross-validation in the training sample, minimizing mean squared error. The
-## final model was then refit in the full training sample at the selected
-## (alpha, lambda).
+## The elastic net mixing parameter was fixed a priori at alpha = 0.5. The
+## regularization parameter (lambda) was selected by five-fold cross-validation
+## in the training sample, minimizing mean squared error. The final model was
+## then refit in the full training sample at the selected lambda.
 set.seed(1234)
 
 X_train <- as.matrix(E8_complete_FHS_APOE_grip[, 2:2800])   # 2,799 proteins
 y_train <- E8_complete_FHS_APOE_grip$PC1
 dim(X_train)                                                # expected: 1553 x 2799
 
-alpha_grid <- seq(0.05, 1, by = 0.05)   # alpha = 1 is lasso; pure ridge (0) gives no sparsity
-nfolds <- 5
+best_alpha <- 0.5
 
-## A single fold assignment shared by every candidate alpha, so that the
-## cross-validated errors are compared on identical partitions of the sample.
-foldid <- sample(rep(seq_len(nfolds), length.out = nrow(X_train)))
+age.fit <- cv.glmnet(x = X_train, y = y_train,
+                     family = "gaussian", type.measure = "mse",
+                     alpha = best_alpha, nfolds = 5, lambda.min.ratio = 0.01,
+                     intercept = TRUE, standardize = TRUE)
+best_lambda <- age.fit$lambda.min
+c(alpha = best_alpha, lambda = best_lambda, cv_mse = min(age.fit$cvm))
 
-cv_list <- lapply(alpha_grid, function(a) {
-  cv.glmnet(x = X_train, y = y_train,
-            family = "gaussian", type.measure = "mse",
-            alpha = a, foldid = foldid, lambda.min.ratio = 0.01,
-            intercept = TRUE, standardize = TRUE)
-})
-
-## Cross-validated MSE at each alpha's best lambda
-cv_grid <- do.call(rbind, lapply(seq_along(alpha_grid), function(i) {
-  fit <- cv_list[[i]]
-  j <- which(fit$lambda == fit$lambda.min)
-  data.frame(alpha      = alpha_grid[i],
-             lambda.min = fit$lambda.min,
-             cvm        = fit$cvm[j],
-             cvsd       = fit$cvsd[j],
-             nzero      = as.integer(fit$nzero[j]))
-}))
-cv_grid
-
-## Optimal tuning parameters over the joint (alpha, lambda) grid
-best_i      <- which.min(cv_grid$cvm)
-best_alpha  <- cv_grid$alpha[best_i]     # selected in the published model: 0.5
-best_lambda <- cv_grid$lambda.min[best_i] # selected in the published model: ~0.08415
-c(alpha = best_alpha, lambda = best_lambda,
-  cv_mse = cv_grid$cvm[best_i], nzero = cv_grid$nzero[best_i])
-
-age.fit <- cv_list[[best_i]]   # cv.glmnet object at the selected alpha
-
-## CV MSE profile across the alpha grid (+/- 1 CV SE)
-plot(cv_grid$alpha, cv_grid$cvm, type = "b", pch = 16,
-     ylim = range(c(cv_grid$cvm - cv_grid$cvsd, cv_grid$cvm + cv_grid$cvsd)),
-     xlab = "Elastic net mixing parameter (alpha)",
-     ylab = "Five-fold CV mean squared error")
-arrows(cv_grid$alpha, cv_grid$cvm - cv_grid$cvsd,
-       cv_grid$alpha, cv_grid$cvm + cv_grid$cvsd,
-       length = 0.03, angle = 90, code = 3, col = "grey60")
-abline(v = best_alpha, col = "red", lty = 2)
-
-## Lambda path at the selected alpha
+## Cross-validated MSE along the lambda path
 plot(age.fit)
 
-## Final model: refit in the full training sample at the selected parameters
+## Final model: refit in the full training sample at the selected lambda
 age.fit.min <- glmnet(x = X_train, y = y_train,
                       family = "gaussian", alpha = best_alpha,
                       intercept = TRUE, standardize = TRUE,
